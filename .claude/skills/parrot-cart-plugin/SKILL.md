@@ -287,6 +287,14 @@ won't forgive. Each one has a reason.
   The adapter keeps the Wi-Fi password, never the card. Test it on the
   adapter's model (`test/wifi`, `PC_NET`), with `PC_CUT_WRITES` for power
   cuts (`docs/testing.md`).
+- **FujiNet goes through the same adapter** (Parrot Wi-Fi 0.2.1 and
+  later): `cvnet_fuji()` for FujiNet's network units N1-N8, `tnfs://` URLs
+  for `cvnet_stat()` and `cvnet_get_file()`, app keys with `cvappkey.h`,
+  and `cvk_menu_start()` to have the menu start a ColecoVision game the
+  plugin fetched. Check `cvnet_adapter_features()` for `CVNET_FEAT_FUJI`
+  and `CVNET_FEAT_TNFS` first (an older adapter answers `CVNET_E_OLD`).
+  The SDK README's "FujiNet" section has the rules and the folders;
+  `test/fujinet` is a working run of all of it on the models.
 - **Leave the LED to the SDK.** The menu's Light setting can turn the
   cart's LED off, and `cvk_start()` / `cvf_start()` then keep it dark. A
   plugin that drives the LED (GP25) itself checks
@@ -372,7 +380,7 @@ them, so don't go looking for them when the kit already shows the way.
 | icons, screenshots | `docs/icons.md`, `docs/screenshots.md` |
 | releasing and the plugins site | `docs/release-checklist.md` |
 | one small working plugin per topic | [`examples/`](https://github.com/plasticbugs/parrot-plugin-template/tree/main/examples/) (screen, sound, usb-gamepad, usb-keyboard-mouse, usb-midi-out, sd-card, open-file, frames, samples, two-controllers, psram). `new-plugin.py` leaves them out of a new plugin's folder unless given `--examples`; the kit has them |
-| a plugin for each test: every USB feature, MIDI on time, Wi-Fi, a Pico's UF2, the font and text editor, timers, the exit function, the VDP, lists back to back | `test/usb`, `test/midi-timed`, `test/net` (with the adapter's model in `test/wifi`), `test/pico`, `test/font`, `test/timers`, `test/leave`, `test/vdp`, `test/b2b` |
+| a plugin for each test: every USB feature, MIDI on time, Wi-Fi, FujiNet and TNFS, a Pico's UF2, the font and text editor, timers, the exit function, the VDP, lists back to back | `test/usb`, `test/midi-timed`, `test/net` and `test/fujinet` (with the adapter's model in `test/wifi`), `test/pico`, `test/font`, `test/timers`, `test/leave`, `test/vdp`, `test/b2b` |
 | the SDK's calls | `sdk/firmware/revc/sdk/README.md` and its headers |
 | more worked examples, not needed to build a plugin: full plugins with source (NES, Game Boy, Master System, PC Engine, Vectrex, SCUMM, Lua, Text Editor) | `https://github.com/plasticbugs/parrot-plugin-*` |
 | arcade games with source (Donkey Kong, Pac-Man, Ms. Pac-Man, Q*bert, Time Pilot, Mr. Do!, Pole Position, Cloak & Dagger, Dragon's Lair, and the vector games Star Wars and The Empire Strikes Back, with speech) | `https://github.com/plasticbugs/parrot-plugin-dkong` and so on (`-pacman`, `-mspacman`, `-qbert`, `-timeplt`, `-mrdo`, `-polepos`, `-cloak`, `-dlair`, `-starwars`, `-esb`). Time Pilot's and Mr. Do!'s have their MAME tests |

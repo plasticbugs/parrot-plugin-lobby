@@ -40,6 +40,14 @@ The model's options (`parrotwifi-model --help`):
 | `--protocol1` | answer as Parrot Wi-Fi 0.1.0 did: protocol 1, no features, no setup or BOOTSEL |
 | `--bootsel-log FILE` | BOOTSEL adds a line here, and the model hangs up (the adapter left for its bootloader) |
 
+FujiNet's network device (FUJI, `cvnet_fuji()`) and TNFS (`tnfs://` URLs,
+`cvnet_stat()`) are the adapter's own code too. They reach 127.0.0.1 and
+localhost only, unless `--allow` names another host (`--map` is for HTTP
+fetches only). `tnfsserv.py DIR PORTFILE` is a TNFS server for a test: it
+serves DIR, read-only, on a free UDP port on 127.0.0.1, which it writes to
+PORTFILE. `test/run.sh`'s `fujinet` run uses it, with
+`tnfs://127.0.0.1:PORT/...` URLs (`test/fujinet/main.c`).
+
 `https` needs mbedTLS 3: `brew install mbedtls@3` on a Mac (or set
 `MBEDTLS_DIR`). Without it `build.sh` says so and builds anyway, and
 `--map` to a local `http://` server still works, as `test/run.sh`'s `net`

@@ -458,6 +458,38 @@ cvnet_bootsel();                        // the adapter restarts in its USB bootl
 - `CVNET_FEAT_NO_RADIO`: the Pico is a Pico 2, not a Pico 2 W. Say that
   a Pico 2 W is needed.
 
+#### FujiNet and TNFS
+
+From Parrot Wi-Fi 0.2.1 the adapter is also FujiNet's network device and
+reads TNFS servers (`CVNET_FEAT_FUJI`, `CVNET_FEAT_TNFS`). A lobby can
+fetch FujiNet games to the card and have the menu start one, and an
+emulator can be a FujiNet for the machine it runs.
+
+```c
+if (cvnet_adapter_features() & CVNET_FEAT_TNFS) ...      // else "The adapter needs an update."
+cvnet_stat("tnfs://apps.irata.online/fujiblast/coleco/fujiblst.col");
+cvnet_stat_t st;
+cvnet_stat_result(&st);                 // after cvnet_job() == 0: st.size, st.modified
+cvnet_get_file(url, &fs, "/FujiNet/ColecoVision", "fujiblst.new", st.size, NULL);   // the folder made first (fs_mkdir)
+cvak_write(&fs, sec, CVAK_LOBBY_CREATOR, CVAK_LOBBY_APP, CVAK_KEY_NAME, name, n);    // cvappkey.h: an app key
+cvk_menu_start("/FujiNet/ColecoVision/fujiblst.col", "Couldn't start FujiBlast");    // the menu starts it (firmware 1.26)
+cvnet_fuji(&t, data, sizeof data);      // one transaction for N1-N8 ($71-$78), then cvnet_fuji_answer()
+```
+
+- A TNFS server that says no ends the request with `CVNET_E_ADAPTER`,
+  `job.why` = `CVNET_GET_TNFS` and `job.http` = its TNFS error (2: no
+  such file).
+- App keys are files, `/FujiNet/Settings/CCCCAAKK.key`. The cart's
+  ColecoVision player reads and writes the same ones for the games.
+- `cvk_menu_start()` (`cvf_menu_start()` for a frame plugin) returns false
+  with a menu older than 1.26: `cvl_menu_starts(CVL_BLOCK)` tells you
+  first, so you can say the firmware needs an update.
+- The SDK README's "FujiNet" section
+  (`sdk/firmware/revc/sdk/README.md`) has the whole of it: the limits, the
+  errors, the folders, and how an emulator passes its machine's
+  transactions on. `test/fujinet` runs all of it on the models, with a
+  TNFS server and a card image (`docs/testing.md`).
+
 ### A Pico's firmware: `PICO_UF2`
 
 `PICO_UF2` writes a UF2 to a Raspberry Pi Pico 2 in its USB bootloader

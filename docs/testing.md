@@ -263,7 +263,11 @@ script pull it out and plug it in again. The model's clock and the
 adapter's aren't the same: the console's model runs faster than real
 time, except while `cvnet.c` waits for the adapter, so give the adapter's
 model `--join-ms 30` or so for a join that takes a moment in the
-console's time.
+console's time. The model's FujiNet units and TNFS reach 127.0.0.1 only:
+`test/wifi/tnfsserv.py` serves a folder over TNFS there, and `test/run.sh`'s
+`fujinet` run shows a plugin using both, with a card image
+(`test/fujinet/main.c`). A plugin that calls `cvk_menu_start()` ends its
+run a frame later, and the log names the game the menu would start.
 
 `PC_PICO=boot` plugs in a Pico 2 in its USB bootloader for a plugin with
 `PICO_UF2` (`wrong`: a 2E8A:000F drive that isn't one; `rp2040`: an older
