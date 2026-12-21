@@ -1,0 +1,17 @@
+[
+  {"t": 7, "g": "Tank Duel", "s": "ARENA ONE", "u": "tcp://games.test:9100/?table=arena1", "c": "tnfs://apps.test/tankduel/coleco/tankduel.col", "r": "us", "o": 1, "m": 2, "p": 2},
+  {"t": 7, "g": "Tank Duel", "s": "ARENA TWO", "u": "tcp://games.test:9100/?table=arena2", "c": "tnfs://apps.test/tankduel/coleco/tankduel.col", "r": "us", "o": 1, "m": 2, "p": 1},
+  {"t": 7, "g": "Tank Duel", "s": "PRACTICE WITH BOTS", "u": "tcp://games.test:9100/?table=bots", "c": "tnfs://apps.test/tankduel/coleco/tankduel.col", "r": "eu", "o": 1, "m": 2, "p": 0},
+  {"t": 9, "g": "Star Rally", "s": "GRAND PRIX", "u": "tcp://games.test:9200/?table=gp", "c": "tnfs://apps.test/rally/coleco/rally.col", "r": "us", "o": 1, "m": 8, "p": 5},
+  {"t": 9, "g": "Star Rally", "s": "Night Circuit - slow pace for new drivers", "u": "tcp://games.test:9200/?table=night", "c": "tnfs://apps.test/rally/coleco/rally.col", "r": "us", "o": 1, "m": 8, "p": 3},
+  {"t": 9, "g": "Star Rally", "s": "QUIET LAP", "u": "tcp://games.test:9200/?table=quiet", "c": "tnfs://apps.test/rally/coleco/rally.col", "r": "us", "o": 0, "m": 8, "p": 0},
+  {"t": 21, "g": "Space Trader", "s": "Outer Rim", "u": "http://trade.test:8080/?table=rim", "c": "tnfs://apps.test/trader/coleco/trader.col", "r": "us", "o": 1, "m": 4, "p": 4},
+  {"t": 21, "g": "Space Trader", "s": "Café Nebula", "u": "http://trade.test:8080/?table=cafe", "c": "tnfs://apps.test/trader/coleco/trader.col", "r": "eu", "o": 1, "m": 4, "p": 2},
+  {"t": 21, "g": "Space Trader", "s": "Docking Bay", "u": "http://trade.test:8080/?table=dock", "c": "tnfs://apps.test/trader/coleco/trader.col", "r": "us", "o": 1, "m": 4, "p": 1},
+  {"t": 21, "g": "Space Trader", "s": "Long Haul", "u": "http://trade.test:8080/?table=haul", "c": "tnfs://apps.test/trader/coleco/trader.col", "r": "us", "o": 1, "m": 4, "p": 0},
+  {"t": 30, "g": "Word Grid", "s": "Kitchen Table", "u": "https://words.test/?table=kitchen", "c": "tnfs://apps.test/wordgrid/coleco/wordgrid.rom", "r": "us", "o": 1, "m": 6, "p": 2},
+  {"t": 30, "g": "Word Grid", "s": "The Library", "u": "https://words.test/?table=library", "c": "tnfs://apps.test/wordgrid/coleco/wordgrid.rom", "r": "us", "o": 1, "m": 6, "p": 0},
+  {"t": 42, "g": "Maze Chase", "s": "MAZE 1", "u": "tcp://maze.test:5025", "c": "tnfs://apps.test/maze/coleco/maze.col", "r": "us", "o": 1, "m": 4, "p": 1},
+  {"t": 42, "g": "Maze Chase", "s": "MAZE 2", "u": "tcp://maze.test:5026", "c": "tnfs://apps.test/maze/coleco/maze.col", "r": "us", "o": 1, "m": 4, "p": 0},
+  {"t": 42, "g": "Maze Chase", "s": "MAZE 3", "u": "tcp://maze.test:5027", "c": "", "r": "us", "o": 1, "m": 4, "p": 0}
+]

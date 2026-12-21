@@ -16,7 +16,8 @@
 #
 # The names: hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out
 # sd-card open-file frames samples two-controllers psram lua clash-ok vdp
-# usb midi-timed font timers leave vendor. Pictures and logs: build-sim/test/.
+# usb midi-timed font timers leave vendor, and Game Lobby's lobby,
+# lobby-list and lobby-usb. Pictures and logs: build-sim/test/.
 set -e
 # (on Windows, in Git Bash or MSYS2: C:/... paths throughout, and the shell
 # told not to turn the card's "/NOTES/..." into a path on this computer)
@@ -146,13 +147,44 @@ tree() {
 # add what your plugin's log must show, as grep -E patterns:
 # its note ('note "Saved"'), PSG bytes ('psg 9F'), MIDI ('midi 90 3C'). A
 # pattern that starts with ! must not show ('!psg.* F0').
+# No adapter on the hub: the Wi-Fi page (the same picture and log as test/run.sh's)
 if wanted lobby; then
-    run lobby "$kit/src" --ms 3000 --script "500:joy=up+fire 900:joy= 1200:key=5 1500:key= 2000:joy=fire2 2300:joy="
-    expect 'back to the menu'
+    run lobby "$kit/src" --ms 4000 --script "500:joy=up+fire 900:joy= 1200:key=# 1500:key= 2000:joy=fire2 2300:joy= 3800:snap=noadapter"
+    expect 'note "Game Lobby: no Wi-Fi adapter"' 'back to the menu'
+fi
+# Online, through the Wi-Fi adapter's model (test/wifi), with test/lobby's
+# stand-in lobby: the list from the controller, then from a USB pad and
+# keyboard. The pictures are test/run.sh's lobby-list and lobby-usb (the logs'
+# times differ, as the fetches take real time). Not on Windows: the model
+# talks over a Unix socket.
+lobby_net() {
+    lname=$1; shift
+    if [ $windows = 1 ]; then echo "$lname"; echo "  (skipped on Windows: the Wi-Fi adapter's model needs a Unix socket)"; return 0; fi
+    model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || { echo "$lname"; fail "test/wifi/build.sh didn't build the adapter's model"; return 0; }
+    "$py" -I "$kit/test/lobby/fake.py" creds "$out/lobby.creds" ParrotNet parrot123
+    rm -f "$out/lobby.sock" "$out/$lname-port" "$out/$lname-lobby.log"
+    "$py" -I "$kit/test/lobby/fake.py" serve "$kit/test/lobby/rooms.json" "$out/$lname-port" --log "$out/$lname-lobby.log" &
+    lpid=$!
+    i=0; while [ ! -s "$out/$lname-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+    "$model" --socket "$out/lobby.sock" --join-ms 30 --creds "$out/lobby.creds" \
+        --map "https://lobby.fujinet.online/=http://127.0.0.1:$(cat "$out/$lname-port")/" >/dev/null 2>&1 &
+    mpid=$!
+    i=0; while [ ! -S "$out/lobby.sock" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+    PC_NET=$out/lobby.sock PC_REALTIME=1 run "$lname" "$kit/src" "$@"
+    kill "$mpid" "$lpid" 2>/dev/null || true
+    wait "$mpid" "$lpid" 2>/dev/null || true
+    rm -f "$out/lobby.sock"
+    if [ -z "$skip" ] && grep -qv '^GET ' "$out/$lname-lobby.log"; then fail "the lobby was sent more than GETs"; fi
+}
+if wanted lobby-list; then
+    lobby_net lobby-sim-list --ms 7000 --script "1500:snap=list 1600:joy=down 1700:joy= 1800:joy=down 1900:joy= 2000:joy=fire 2100:joy= 2600:snap=room 2700:joy=fire 2800:joy= 3200:snap=play 3300:joy=fire2 3400:joy= 3500:joy=right 3600:joy= 4500:snap=page2 4600:joy=left 4700:joy= 5500:key=# 5600:key= 6500:snap=refresh"
+    expect 'note "Game Lobby: 15 rooms"' 'its bottom line "Game Lobby: 12\+ rooms"'
+    same_as lobby-list picture
 fi
 if wanted lobby-usb; then
-    run lobby-usb "$kit/src" --ms 4000 --script "2000:pad=south+l 2100:lstick=1500,-900 2200:rstick=-2048,2047 2400:pad=east+up 2600:keydown=0B 2650:keyup=0B 2700:mods=02 2750:keydown=1E 2800:keyup=1E 2850:mods=0 2900:keydown=0C 2950:keyup=0C 3000:keydown=2A 3050:keyup=2A 3800:snap=usb"
-    expect 'usb: the port is a host' 'back to the menu'
+    lobby_net lobby-sim-usb --ms 7500 --script "1000:pad= 1500:pad=down 1600:pad= 1700:pad=down 1800:pad= 1900:pad=south 2000:pad= 2500:snap=usbroom 2600:pad=east 2700:pad= 2800:keydown=4F 2850:keyup=4F 3800:snap=usbpage2 3900:keydown=52 3950:keyup=52 4900:snap=usbup 5000:keydown=28 5050:keyup=28 5500:snap=usbroom2 5600:keydown=15 5650:keyup=15 6400:keydown=29 6450:keyup=29 6600:pad=west 6700:pad= 7300:snap=usbend"
+    expect 'usb: the port is a host' 'note "Game Lobby: 15 rooms"' 'its bottom line "Game Lobby: 12\+ rooms"'
+    same_as lobby-usb picture
 fi
 # ---- the examples ----
 # (left out with examples/: tools/new-plugin.py --examples keeps them)

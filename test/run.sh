@@ -328,13 +328,160 @@ b2b_fails() {
 # run's folder, add what your plugin's log must show, as grep -E patterns:
 # its note ('note "Saved"'), PSG bytes ('psg 9F'), MIDI ('midi 90 3C'). A
 # pattern that starts with ! must not show ('!psg.* F0').
+# ---- Game Lobby: the Wi-Fi adapter's model and a stand-in lobby ----
+# lobby_up NAME ROOMS [fake.py's options] [-- the model's options]: the
+# stand-in lobby (test/lobby/fake.py) on 127.0.0.1, logging each request to
+# $out/NAME-lobby.log, and the Wi-Fi adapter's model (test/wifi) on
+# $out/lobby.sock, which fetches https://lobby.fujinet.online/ from the
+# stand-in and can reach nothing else. The runs are made in $out (a socket's
+# path must be short), with PC_NET set; lobby_down stops both.
+lobby_model=
+lobby_up() {
+    lname=$1 lrooms=$2; shift 2
+    lfake=
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do lfake="$lfake $1"; shift; done
+    [ $# -gt 0 ] && shift
+    [ -n "$lobby_model" ] || lobby_model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || lobby_model=
+    if [ -z "$lobby_model" ]; then
+        echo "$lname"; echo "  FAIL: test/wifi/build.sh didn't build the adapter's model"; status=1; return 1
+    fi
+    lobby_here=$(pwd)
+    cd "$out"
+    rm -f lobby.sock "$lname-port" "$lname-lobby.log" "$lname-model.log"
+    # shellcheck disable=SC2086
+    python3 -I "$kit/test/lobby/fake.py" serve "$lrooms" "$lname-port" --log "$lname-lobby.log" $lfake &
+    lobby_pid=$!
+    i=0; while [ ! -s "$lname-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+    "$lobby_model" --socket lobby.sock --join-ms 30 --log "$lname-model.log" \
+        --map "https://lobby.fujinet.online/=http://127.0.0.1:$(cat "$lname-port")/" "$@" >/dev/null 2>&1 &
+    model_pid=$!
+    i=0; while [ ! -S lobby.sock ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+    PC_NET=lobby.sock
+    export PC_NET
+}
+lobby_down() {
+    unset PC_NET
+    kill "$model_pid" "$lobby_pid" 2>/dev/null || true
+    wait "$model_pid" "$lobby_pid" 2>/dev/null || true
+    cd "$lobby_here"
+}
+# lobby_asked NAME OFFSET...: the stand-in lobby was asked for each page, and
+# for nothing but GETs
+lobby_asked() {
+    lname=$1; shift
+    for o in "$@"; do
+        grep -q "^GET /view?bin=1&platform=coleco&pagesize=13&offset=$o\$" "$out/$lname-lobby.log" ||
+            { echo "  FAIL: the lobby wasn't asked for the page at $o ($out/$lname-lobby.log)"; status=1; }
+    done
+    if grep -qv '^GET ' "$out/$lname-lobby.log"; then
+        echo "  FAIL: the lobby was sent more than GETs:"; grep -v '^GET ' "$out/$lname-lobby.log" | sed 's/^/    /'; status=1
+    else echo "  the lobby: $(wc -l < "$out/$lname-lobby.log" | tr -d ' ') GETs, nothing else"; fi
+}
+# lobby_like NAME SNAP...: each of the run's pictures is the one in test/lobby/want
+lobby_like() {
+    lname=$1; shift
+    for p in "$@"; do
+        if python3 -I "$kit/tools/png256.py" same "$out/$lname/$p.png" "$kit/test/lobby/want/$p.png" >/dev/null 2>&1; then
+            echo "  $p.png: as test/lobby/want/$p.png"
+        else echo "  FAIL: $out/$lname/$p.png isn't test/lobby/want/$p.png"; status=1; fi
+    done
+}
+lobby_rooms=$kit/test/lobby/rooms.json
+
+# No adapter on the hub: the Wi-Fi page says to plug it in, and the
+# controller's presses do no harm
 if wanted lobby; then
-    PC_END=3000 PC_SCRIPT="500:joy=up+fire 900:joy= 1200:key=5 1500:key= 2000:joy=fire2 2300:joy=" \
-        run lobby "$kit/src" 'back to the menu'
+    PC_END=4000 PC_SCRIPT="500:joy=up+fire 900:joy= 1200:key=# 1500:key= 2000:joy=fire2 2300:joy= 3800:snap=noadapter" \
+        run lobby "$kit/src" 'note "Game Lobby: no Wi-Fi adapter"' 'back to the menu'
+    lobby_like lobby noadapter
 fi
+# The adapter, but not online: no network saved, then one that isn't in range
+if wanted lobby-offline; then
+    if lobby_up lobby-offline "$lobby_rooms"; then
+        PC_END=3000 PC_SCRIPT="2800:snap=nonetwork" run lobby-offline "$kit/src" 'note "Game Lobby: not online"' \
+            'back to the menu'
+        lobby_down
+        [ -s "$out/lobby-offline-lobby.log" ] && { echo "  FAIL: the lobby was asked for something while not online"; status=1; }
+        lobby_like lobby-offline nonetwork
+    fi
+    python3 -I "$kit/test/lobby/fake.py" creds "$out/faraway.creds" Faraway secret123
+    if lobby_up lobby-faraway "$lobby_rooms" -- --creds "$out/faraway.creds"; then
+        PC_REALTIME=1 PC_END=4000 PC_SCRIPT="3800:snap=faraway" run lobby-faraway "$kit/src" 'note "Game Lobby: not online"' \
+            'back to the menu'
+        lobby_down
+        lobby_like lobby-faraway faraway
+    fi
+fi
+# Online, with the stand-in lobby's 15 rooms: the list, a room, Play, the
+# next page and back, and a refresh, from the console's controller
+python3 -I "$kit/test/lobby/fake.py" creds "$out/lobby.creds" ParrotNet parrot123
+if wanted lobby-list; then
+    if lobby_up lobby-list "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_END=7000 PC_SCRIPT="1500:snap=list 1600:joy=down 1700:joy= 1800:joy=down 1900:joy= 2000:joy=fire 2100:joy= 2600:snap=room 2700:joy=fire 2800:joy= 3200:snap=play 3300:joy=fire2 3400:joy= 3500:joy=right 3600:joy= 4500:snap=page2 4600:joy=left 4700:joy= 5500:key=# 5600:key= 6500:snap=refresh" \
+            run lobby-list "$kit/src" 'note "Game Lobby: 12\+ rooms"' 'note "Game Lobby: 15 rooms"' \
+            'its bottom line "Game Lobby: 12\+ rooms"'
+        lobby_down
+        lobby_asked lobby-list 0 12
+        lobby_like lobby-list list room play page2 refresh
+    fi
+fi
+# The same from a USB pad and a USB keyboard: up at the top of page 2 goes
+# to page 1's last room
 if wanted lobby-usb; then
-    PC_END=4000 PC_SCRIPT="2000:pad=south+l 2100:lstick=1500,-900 2200:rstick=-2048,2047 2400:pad=east+up 2600:keydown=0B 2650:keyup=0B 2700:mods=02 2750:keydown=1E 2800:keyup=1E 2850:mods=0 2900:keydown=0C 2950:keyup=0C 3000:keydown=2A 3050:keyup=2A 3800:snap=usb" \
-        run lobby-usb "$kit/src" 'usb: the port is a host' 'back to the menu'
+    if lobby_up lobby-usb "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_END=7500 PC_SCRIPT="1000:pad= 1500:pad=down 1600:pad= 1700:pad=down 1800:pad= 1900:pad=south 2000:pad= 2500:snap=usbroom 2600:pad=east 2700:pad= 2800:keydown=4F 2850:keyup=4F 3800:snap=usbpage2 3900:keydown=52 3950:keyup=52 4900:snap=usbup 5000:keydown=28 5050:keyup=28 5500:snap=usbroom2 5600:keydown=15 5650:keyup=15 6400:keydown=29 6450:keyup=29 6600:pad=west 6700:pad= 7300:snap=usbend" \
+            run lobby-usb "$kit/src" 'usb: the port is a host' 'note "Game Lobby: 15 rooms"' \
+            'its bottom line "Game Lobby: 12\+ rooms"'
+        lobby_down
+        lobby_asked lobby-usb 0 12
+        lobby_like lobby-usb usbroom usbpage2 usbup usbroom2 usbend
+    fi
+fi
+# No ColecoVision rooms in the lobby (404 from the first page), and a lobby
+# that fails (503)
+if wanted lobby-empty; then
+    echo '[]' > "$out/norooms.json"
+    if lobby_up lobby-empty "$out/norooms.json" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_END=3000 PC_SCRIPT="2800:snap=empty" run lobby-empty "$kit/src" 'note "Game Lobby: no rooms"'
+        lobby_down
+        lobby_asked lobby-empty 0
+        lobby_like lobby-empty empty
+    fi
+    if lobby_up lobby-down "$lobby_rooms" --fail 503 -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_END=3000 PC_SCRIPT="2800:snap=down" run lobby-down "$kit/src" 'note "Game Lobby: no answer"'
+        lobby_down
+        lobby_like lobby-down down
+    fi
+fi
+# The adapter pulled out and plugged in again: the Wi-Fi page, then the list
+if wanted lobby-unplug; then
+    if lobby_up lobby-unplug "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_END=7000 PC_SCRIPT="2000:net=off 3500:snap=unplugged 4000:net=on 6500:snap=back" \
+            run lobby-unplug "$kit/src" 'net: the Wi-Fi adapter is plugged in' 'note "Game Lobby: no Wi-Fi adapter"' \
+            'its bottom line "Game Lobby: 12\+ rooms"'
+        lobby_down
+        n=$(grep -c 'GET /view' "$out/lobby-unplug-lobby.log" || true)
+        [ "$n" -ge 2 ] && echo "  the list was fetched again after the adapter came back ($n GETs)" ||
+            { echo "  FAIL: the list wasn't fetched again after the adapter came back"; status=1; }
+        lobby_like lobby-unplug unplugged back
+    fi
+fi
+# Game Lobby's own parts (test/unit): the lobby's pages, Play's plan, and
+# the FujiNet app keys written to cards, which fsck checks after
+if wanted lobby-unit; then
+    echo "lobby-unit"
+    "$kit/test/unit/run.sh" "$out/lobby-unit" || { echo "  FAIL: test/unit"; status=1; }
+    for spec in "MS-DOS FAT32:MBRSPUD:keys32" "MS-DOS FAT16:MBRSPUD:keys16" "ExFAT:MBRSPUD:keysx"; do
+        mac_only "$spec" && continue
+        cname=${spec##*:}
+        card "$spec" >/dev/null || { echo "  FAIL: no card for $spec"; status=1; continue; }
+        echo "  ${spec%%:*}:"
+        ucode=0
+        "$kit/test/unit/run.sh" "$out/lobby-unit" "$out/card-$cname.cdr" >"$out/lobby-unit/$cname.txt" 2>&1 || ucode=$?
+        sed 's/^/  /' "$out/lobby-unit/$cname.txt"
+        [ $ucode = 0 ] || { echo "  FAIL: test/unit on $spec"; status=1; }
+        card_fsck "$cname" "${spec%%:*}"
+    done
 fi
 # ---- the examples ----
 # (left out with examples/: tools/new-plugin.py --examples keeps them)
