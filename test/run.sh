@@ -481,6 +481,7 @@ if wanted lobby-unit; then
         sed 's/^/  /' "$out/lobby-unit/$cname.txt"
         [ $ucode = 0 ] || { echo "  FAIL: test/unit on $spec"; status=1; }
         card_fsck "$cname" "${spec%%:*}"
+        rm -f "$out/card-$cname.cdr"    # (64 MB each)
     done
 fi
 # ---- the examples ----
