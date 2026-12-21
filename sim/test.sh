@@ -17,7 +17,7 @@
 # The names: hello screen sound usb-gamepad usb-keyboard-mouse usb-midi-out
 # sd-card open-file frames samples two-controllers psram lua clash-ok vdp
 # usb midi-timed font timers leave vendor, and Game Lobby's lobby,
-# lobby-list and lobby-usb. Pictures and logs: build-sim/test/.
+# lobby-list, lobby-usb and lobby-play. Pictures and logs: build-sim/test/.
 set -e
 # (on Windows, in Git Bash or MSYS2: C:/... paths throughout, and the shell
 # told not to turn the card's "/NOTES/..." into a path on this computer)
@@ -159,14 +159,18 @@ fi
 # talks over a Unix socket.
 lobby_net() {
     lname=$1; shift
+    lextra=
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do lextra="$lextra $1"; shift; done
+    [ $# -gt 0 ] && shift
     if [ $windows = 1 ]; then echo "$lname"; echo "  (skipped on Windows: the Wi-Fi adapter's model needs a Unix socket)"; return 0; fi
     model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || { echo "$lname"; fail "test/wifi/build.sh didn't build the adapter's model"; return 0; }
     "$py" -I "$kit/test/lobby/fake.py" creds "$out/lobby.creds" ParrotNet parrot123
-    rm -f "$out/lobby.sock" "$out/$lname-port" "$out/$lname-lobby.log"
-    "$py" -I "$kit/test/lobby/fake.py" serve "$kit/test/lobby/rooms.json" "$out/$lname-port" --log "$out/$lname-lobby.log" &
+    rm -f "$out/lobby.sock" "$out/$lname-port" "$out/$lname-lobby.log" "$out/$lname-model.log"
+    # shellcheck disable=SC2086
+    "$py" -I "$kit/test/lobby/fake.py" serve "$kit/test/lobby/rooms.json" "$out/$lname-port" --log "$out/$lname-lobby.log" $lextra &
     lpid=$!
     i=0; while [ ! -s "$out/$lname-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
-    "$model" --socket "$out/lobby.sock" --join-ms 30 --creds "$out/lobby.creds" \
+    "$model" --socket "$out/lobby.sock" --join-ms 30 --creds "$out/lobby.creds" --log "$out/$lname-model.log" \
         --map "https://lobby.fujinet.online/=http://127.0.0.1:$(cat "$out/$lname-port")/" >/dev/null 2>&1 &
     mpid=$!
     i=0; while [ ! -S "$out/lobby.sock" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
@@ -177,14 +181,45 @@ lobby_net() {
     if [ -z "$skip" ] && grep -qv '^GET ' "$out/$lname-lobby.log"; then fail "the lobby was sent more than GETs"; fi
 }
 if wanted lobby-list; then
-    lobby_net lobby-sim-list --ms 7000 --script "1500:snap=list 1600:joy=down 1700:joy= 1800:joy=down 1900:joy= 2000:joy=fire 2100:joy= 2600:snap=room 2700:joy=fire 2800:joy= 3200:snap=play 3300:joy=fire2 3400:joy= 3500:joy=right 3600:joy= 4500:snap=page2 4600:joy=left 4700:joy= 5500:key=# 5600:key= 6500:snap=refresh"
+    lobby_net lobby-sim-list -- --ms 7000 --script "1500:snap=list 1600:joy=down 1700:joy= 1800:joy=down 1900:joy= 2000:joy=fire 2100:joy= 2600:snap=room 2700:joy=fire 2800:joy= 3200:snap=play 3300:joy=fire2 3400:joy= 3500:joy=right 3600:joy= 4500:snap=page2 4600:joy=left 4700:joy= 5500:key=# 5600:key= 6500:snap=refresh"
     expect 'note "Game Lobby: 15 rooms"' 'its bottom line "Game Lobby: 12\+ rooms"'
     same_as lobby-list picture
 fi
 if wanted lobby-usb; then
-    lobby_net lobby-sim-usb --ms 7500 --script "1000:pad= 1500:pad=down 1600:pad= 1700:pad=down 1800:pad= 1900:pad=south 2000:pad= 2500:snap=usbroom 2600:pad=east 2700:pad= 2800:keydown=4F 2850:keyup=4F 3800:snap=usbpage2 3900:keydown=52 3950:keyup=52 4900:snap=usbup 5000:keydown=28 5050:keyup=28 5500:snap=usbroom2 5600:keydown=15 5650:keyup=15 6400:keydown=29 6450:keyup=29 6600:pad=west 6700:pad= 7300:snap=usbend"
+    lobby_net lobby-sim-usb -- --ms 7500 --script "1000:pad= 1500:pad=down 1600:pad= 1700:pad=down 1800:pad= 1900:pad=south 2000:pad= 2500:snap=usbroom 2600:pad=east 2700:pad= 2800:keydown=4F 2850:keyup=4F 3800:snap=usbpage2 3900:keydown=52 3950:keyup=52 4900:snap=usbup 5000:keydown=28 5050:keyup=28 5500:snap=usbroom2 5600:keydown=15 5650:keyup=15 6400:keydown=29 6450:keyup=29 6600:pad=west 6700:pad= 7300:snap=usbend"
     expect 'usb: the port is a host' 'note "Game Lobby: 15 rooms"' 'its bottom line "Game Lobby: 12\+ rooms"'
     same_as lobby-usb picture
+fi
+# Play on a card folder, with a TNFS server (test/wifi/tnfsserv.py) holding
+# the rooms' clients: the name typed (PARROTTEST: 8 at most, so PARROTTE),
+# the client fetched into the folder's /FujiNet/ColecoVision, the app keys
+# in /FujiNet/Settings, and the menu asked to start it (test/run.sh's
+# lobby-play, its first run)
+if wanted lobby-play; then
+    if [ $windows = 1 ]; then echo "lobby-sim-play"; echo "  (skipped on Windows: the Wi-Fi adapter's model needs a Unix socket)"
+    else
+        card=$out/lobby-play-card; tree "$card"
+        tnfs=$out/lobby-play-tnfs; rm -rf "$tnfs" "$out/lobby-play-tnfs-port"
+        "$py" -I "$kit/test/lobby/fake.py" clients "$tnfs"
+        "$py" -I "$kit/test/wifi/tnfsserv.py" "$tnfs" "$out/lobby-play-tnfs-port" &
+        tpid=$!
+        i=0; while [ ! -s "$out/lobby-play-tnfs-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+        lobby_net lobby-sim-play --tnfs "tnfs://127.0.0.1:$(cat "$out/lobby-play-tnfs-port")/" -- --card "$card" --ms 9000 \
+            --script "1500:joy=down 1600:joy= 1700:joy=down 1800:joy= 2100:joy=fire 2200:joy= 2700:snap=playroom 2800:joy=fire 2900:joy= 3800:snap=askname 3900:type=parrottest 5000:snap=named 5100:keydown=28 5150:keyup=28"
+        kill "$tpid" 2>/dev/null || true; wait "$tpid" 2>/dev/null || true
+        expect 'cvk_menu_start\("/FujiNet/ColecoVision/tankduel.col"\): the console goes back to the menu'
+        if [ -z "$skip" ]; then
+            cmp -s "$card/FujiNet/ColecoVision/tankduel.col" "$tnfs/tankduel/coleco/tankduel.col" &&
+                echo "  the folder: FujiNet/ColecoVision/tankduel.col, as the TNFS server's" || fail "the folder's tankduel.col isn't the TNFS server's"
+            [ "$(cat "$card/FujiNet/Settings/00010100.key" 2>/dev/null)" = PARROTTE ] &&
+                echo "  the folder: FujiNet/Settings/00010100.key is PARROTTE" || fail "the folder's name key isn't PARROTTE"
+            [ "$(cat "$card/FujiNet/Settings/00010107.key" 2>/dev/null)" = "tcp://games.test:9100/?table=bots" ] &&
+                echo "  the folder: FujiNet/Settings/00010107.key is the room's server" || fail "the folder's 00010107.key isn't the room's server"
+            [ "$(wc -c < "$card/PLUGINS/LOBBY.SAV" 2>/dev/null | tr -d ' ')" = 1024 ] &&
+                echo "  the folder: PLUGINS/LOBBY.SAV, 1024 bytes" || fail "no 1024-byte PLUGINS/LOBBY.SAV in the folder"
+        fi
+        same_as lobby-play picture
+    fi
 fi
 # ---- the examples ----
 # (left out with examples/: tools/new-plugin.py --examples keeps them)

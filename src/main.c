@@ -4,15 +4,18 @@
 // Game Lobby: the FujiNet game lobby's ColecoVision games on the TV, through
 // the cart's Parrot Wi-Fi adapter (the SDK's NET: cvnet.h).
 //
-// Three pages:
+// Four pages:
 //
 //   Wi-Fi   until the adapter is online: what is missing, in plain words
 //   list    the rooms, a page of 12 at a time: game, room, players, open
 //   room    one room's details, and Play
+//   name    the player's name, which the games show to the other players
 //
-// It only reads the lobby (GET, lobby.h). Play can't start a game yet: the
-// kit has no TNFS fetch and no way to ask the menu to start a file
-// (play.h), so it says so.
+// It only reads the lobby (GET, lobby.h). Play checks the room in the lobby
+// again, asks for a name if there is none, then (go.h) gets the game's
+// client from its TNFS server onto the card, writes the room's app key and
+// has the menu start the client. The name is the lobby's app key for it
+// (cvappkey.h), where the games read it.
 //
 // The loop never waits: the adapter's answers come in cvnet_poll(), the
 // controller's in cvk_report(), the keyboard's in cvusb_key().
@@ -22,15 +25,19 @@
 
 #include "pico/stdlib.h"
 
+#include "cvappkey.h"           // FujiNet's app keys on the card: the player's name
 #include "cvfont.h"             // the 6x8 font: 40 columns, lower case
 #include "cvinput.h"            // player 1: the console's controller and USB pad 1
 #include "cvkernel.h"           // the console: cvk_*
+#include "cvlaunch.h"           // the launch block: can the menu start a game for us?
 #include "cvnet.h"              // Wi-Fi: the Parrot Wi-Fi adapter
 #include "cvscreen.h"           // the screen: cvs_*, and vdp.h's canvas_* and colors
+#include "cvsd.h"               // the card
 #include "cvusb.h"              // the USB port: pads, keyboard, the adapter
 #include "handoff.h"            // made by the build: the ROM that parks the console between firmwares
 #include "rom_image.h"          // made by the build: the screen kernel
 
+#include "go.h"
 #include "lobby.h"
 #include "play.h"
 
@@ -54,21 +61,35 @@ static int sel;                 // the room the bar is on
 static uint8_t body[LOBBY_BODY_MAX];
 static uint32_t body_n;
 
-enum { WHY_FIRST, WHY_REFRESH, WHY_NEXT, WHY_BACK };
+enum { WHY_FIRST, WHY_REFRESH, WHY_NEXT, WHY_BACK, WHY_PLAY };   // WHY_PLAY: the room checked before Play
 static bool fetching;
 static uint8_t fetch_why;
 static unsigned fetch_offset;
 static uint32_t t_fetched;      // when the last fetch ended
 static bool fetched_once;
 
-static char msg[96];            // the line under the list: what just happened
+static char msg[160];           // what just happened (the list: under it; the room page: Play)
 static uint8_t msg_ink;
 
 // ---- what is on the TV ----------------------------------------------------------------------
-enum { PAGE_WIFI, PAGE_LIST, PAGE_ROOM };
+enum { PAGE_WIFI, PAGE_LIST, PAGE_ROOM, PAGE_NAME };
 static int shown = PAGE_WIFI;
 static lobby_room_t room;       // the room page's room (a copy: the list can change under it)
 static bool room_moved;         // a refresh no longer has it on its page
+
+// ---- Play, the card and the player's name --------------------------------------------------
+static fs_t fs;                 // the card, with writes (card_ok)
+static uint8_t sec[512];
+static bool card_ok;
+static bool play_asked;         // Play was pressed: the room is being checked in the lobby
+static bool playing;            // go.h is running
+static bool started;            // the menu was asked to start the game: the console is going back
+static char player[PLAY_NAME_MAX + 1];  // the name the games read ("" none yet)
+static play_name_t name_edit;   // the name page's name
+static int name_from;           // the page the name page goes back to
+static bool name_then_play;     // the name page came from Play: Play goes on after it
+static uint8_t name_ink;
+static char name_msg[96];
 
 // the Wi-Fi page's words, worked out each step
 static char wifi_head[41];
@@ -89,7 +110,7 @@ static void __attribute__((format(printf, 2, 3))) say(uint8_t ink, const char *f
 
 static void note(const char *s) {
     static char last[33];
-    if (!strcmp(last, s)) return;
+    if (started || !strcmp(last, s)) return;   // (once the menu is to start a game, its note stays)
     snprintf(last, sizeof last, "%s", s);
     cvk_note(last);             // the menu's bottom line when the cart goes back (32 characters)
 }
@@ -104,7 +125,7 @@ static bool sink(void *ctx, const uint8_t *d, uint32_t n) {
 }
 
 static void fetch(unsigned offset, uint8_t why) {
-    if (fetching) return;
+    if (fetching || playing || started) return;     // (one request at a time)
     char url[160];
     lobby_url(url, sizeof url, offset);
     body_n = 0;
@@ -136,8 +157,11 @@ static const char *fetch_words(int r, const cvnet_job_t *j) {
     return cvnet_words(r, j);
 }
 
+static void play_checked(bool ok, const char *why);
+
 static void fetch_ended(int r, const cvnet_job_t *j, uint32_t now) {
     fetching = false;
+    const bool refresh = fetch_why == WHY_REFRESH || fetch_why == WHY_PLAY;
     t_fetched = now;
     fetched_once = true;
     const bool none = r == CVNET_E_ADAPTER && j->why == CVNET_GET_HTTP && j->http == 404;
@@ -146,10 +170,11 @@ static void fetch_ended(int r, const cvnet_job_t *j, uint32_t now) {
         const int pr = lobby_parse(body, body_n, fetch_offset, &got);
         if (pr != LOBBY_OK) {
             say(C_LRED, "The lobby's answer didn't make sense. Try again later.");
+            if (fetch_why == WHY_PLAY) play_checked(false, NULL);
             return;
         }
         const lobby_room_t *was = have_page && page.n ? &page.room[sel] : NULL;
-        const int keep = was && fetch_why == WHY_REFRESH ? lobby_find(&got, was) : -1;
+        const int keep = was && refresh ? lobby_find(&got, was) : -1;
         if (shown == PAGE_ROOM) {
             const int at = lobby_find(&got, &room);
             room_moved = at < 0;
@@ -159,11 +184,12 @@ static void fetch_ended(int r, const cvnet_job_t *j, uint32_t now) {
         have_page = true;
         if (keep >= 0) sel = keep;
         else if (fetch_why == WHY_BACK) sel = page.n ? page.n - 1 : 0;
-        else if (fetch_why != WHY_REFRESH || sel >= page.n) sel = 0;
+        else if (!refresh || sel >= page.n) sel = 0;
         msg[0] = 0;
         char n[33];
         snprintf(n, sizeof n, "Game Lobby: %u%s rooms", (unsigned)(page.offset + page.n), page.more ? "+" : "");
         note(n);
+        if (fetch_why == WHY_PLAY) play_checked(true, NULL);
         return;
     }
     if (none && fetch_offset == 0) {            // no rooms for the ColecoVision at all
@@ -173,6 +199,12 @@ static void fetch_ended(int r, const cvnet_job_t *j, uint32_t now) {
         room_moved = true;
         msg[0] = 0;
         note("Game Lobby: no rooms");
+        if (fetch_why == WHY_PLAY) play_checked(true, NULL);
+        return;
+    }
+    if (none && fetch_why == WHY_PLAY) {        // the room's page is past the end now: it has gone
+        room_moved = true;
+        play_checked(true, NULL);
         return;
     }
     if (none) {                                 // past the end: the list got shorter
@@ -186,6 +218,7 @@ static void fetch_ended(int r, const cvnet_job_t *j, uint32_t now) {
     }
     say(C_LRED, "%s", fetch_words(r, j));
     note("Game Lobby: no answer");
+    if (fetch_why == WHY_PLAY) play_checked(false, fetch_words(r, j));
 }
 
 // ---- the adapter and the Wi-Fi ---------------------------------------------------------------
@@ -267,19 +300,21 @@ static bool wifi_step(uint32_t now) {
 }
 
 // ---- input: the controller, a USB pad and a USB keyboard -------------------------------------
-enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_REFRESH };
+// An action, and for A_CHAR the character typed (in the high byte).
+enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_REFRESH, A_NAME, A_CHAR, A_RUB, A_DEL };
 
 static cvin_t in;
 static uint8_t kb_held;         // the keyboard's up and down held, as CVIN_* bits
-static uint8_t queue[8];
+static uint16_t queue[16];
 static int queued;
 
 static void act(int a) {
-    if (queued < (int)sizeof queue) queue[queued++] = (uint8_t)a;
+    if (queued < (int)(sizeof queue / sizeof queue[0])) queue[queued++] = (uint16_t)a;
 }
 
-// HID usages: Enter 28, Esc 29, Backspace 2A, Space 2C, R 15, F5 3E, PgUp 4B,
-// PgDn 4E, Right 4F, Left 50, Down 51, Up 52, the keypad's Enter 58
+// HID usages: Enter 28, Esc 29, Backspace 2A, Space 2C, R 15, N 11, F5 3E,
+// Delete 4C, PgUp 4B, PgDn 4E, Right 4F, Left 50, Down 51, Up 52, the
+// keypad's Enter 58
 static void key_in(const cvkey_t *k) {
     uint8_t bit = 0;
     switch (k->usage) {
@@ -292,13 +327,27 @@ static void key_in(const cvkey_t *k) {
         else kb_held &= (uint8_t)~bit;
         return;
     }
-    if (!k->down) return;
+    if (!k->down || (k->mods & (CVKEY_CTRL | CVKEY_ALT | CVKEY_GUI))) return;
+    if (shown == PAGE_NAME) {   // the name: letters and digits typed
+        switch (k->usage) {
+        case 0x50: act(A_LEFT); return;
+        case 0x4F: act(A_RIGHT); return;
+        case 0x28: case 0x58: act(A_OK); return;
+        case 0x29: act(A_BACK); return;
+        case 0x2A: act(A_RUB); return;
+        case 0x4C: act(A_DEL); return;
+        default:
+            if (k->ascii > ' ' && k->ascii < 127) act(A_CHAR | (uint8_t)k->ascii << 8);
+            return;
+        }
+    }
     switch (k->usage) {
     case 0x50: case 0x4B: act(A_LEFT); break;
     case 0x4F: case 0x4E: act(A_RIGHT); break;
     case 0x28: case 0x58: case 0x2C: act(A_OK); break;
     case 0x29: case 0x2A: act(A_BACK); break;
     case 0x15: case 0x3E: act(A_REFRESH); break;
+    case 0x11: act(A_NAME); break;
     default: break;
     }
 }
@@ -311,7 +360,13 @@ static void input_step(uint32_t now) {
     if (pressed & CVIN_RIGHT) act(A_RIGHT);
     if (pressed & CVIN_FIRE_L) act(A_OK);
     if (pressed & CVIN_FIRE_R) act(A_BACK);
-    if (key == CVIN_HASH) act(A_REFRESH);
+    if (shown == PAGE_NAME) {   // the keypad: a digit goes in, * rubs out the one at the place
+        if (key >= 0 && key <= 9) act(A_CHAR | ('0' + key) << 8);
+        else if (key == CVIN_STAR) act(A_DEL);
+    } else {
+        if (key == CVIN_HASH) act(A_REFRESH);
+        if (key == CVIN_STAR) act(A_NAME);
+    }
     cvusb_status_t u;
     cvusb_status(&u);
     if (!u.keyboards) kb_held = 0;      // (a keyboard pulled out with a key down)
@@ -329,9 +384,166 @@ static void input_step(uint32_t now) {
     was = ud;
 }
 
+// ---- the card, and the player's name ---------------------------------------------------------
+static void card_start(void) {
+    if (!cvsd_card_in()) return;
+    if (!cvsd_resume() && !cvsd_init()) return;     // (resume: the card as the menu left it, started)
+    if (fs_mount(&fs, cvsd_read) != FS_OK) return;
+    fs_set_writer(&fs, cvsd_write);
+    card_ok = true;
+    uint8_t k[CVAK_MAX];
+    const int n = cvak_read(&fs, sec, CVAK_LOBBY_CREATOR, CVAK_LOBBY_APP, CVAK_KEY_NAME, k, sizeof k);
+    if (n > 0) {
+        play_name_t nm;
+        play_name_from(&nm, k, n);
+        if (play_name_ok(&nm)) snprintf(player, sizeof player, "%s", nm.s);
+    }
+}
+
+static void name_open(bool then_play) {
+    play_name_from(&name_edit, (const uint8_t *)player, (int)strlen(player));
+    name_from = shown;
+    name_then_play = then_play;
+    name_msg[0] = 0;
+    if (then_play) {
+        snprintf(name_msg, sizeof name_msg, "Play needs a name for you first.");
+        name_ink = C_WHITE;
+    }
+    shown = PAGE_NAME;
+}
+
+static void play_on(void);
+
+static void name_action(int a) {
+    switch (a & 0xFF) {
+    case A_UP: play_name_step(&name_edit, +1); break;
+    case A_DOWN: play_name_step(&name_edit, -1); break;
+    case A_LEFT: play_name_move(&name_edit, -1); break;
+    case A_RIGHT: play_name_move(&name_edit, +1); break;
+    case A_CHAR: play_name_type(&name_edit, (char)(a >> 8)); break;
+    case A_RUB: play_name_back(&name_edit); break;
+    case A_DEL: play_name_delete(&name_edit); break;
+    case A_BACK:
+        shown = name_from;
+        if (name_then_play) say(C_WHITE, "Play needs a name for you first.");
+        break;
+    case A_OK: {
+        name_ink = C_LRED;
+        if (!play_name_ok(&name_edit)) {
+            snprintf(name_msg, sizeof name_msg, "A name is 2 to 8 letters and numbers.");
+            break;
+        }
+        if (!card_ok) {
+            snprintf(name_msg, sizeof name_msg, "Game Lobby can't use the card, so it can't keep your name.");
+            break;
+        }
+        if (playing) {          // (the app keys and a download share the card's open file)
+            snprintf(name_msg, sizeof name_msg, "Play is still stopping. Try again in a moment.");
+            break;
+        }
+        const int r = cvak_write(&fs, sec, CVAK_LOBBY_CREATOR, CVAK_LOBBY_APP, CVAK_KEY_NAME, (const uint8_t *)name_edit.s,
+                                 name_edit.len);
+        if (r != FS_OK) {
+            snprintf(name_msg, sizeof name_msg, r == FS_EFULL ? "The card is full. Make a little room, then try again."
+                                                               : "Game Lobby couldn't save your name on the card.");
+            break;
+        }
+        snprintf(player, sizeof player, "%s", name_edit.s);
+        shown = name_from;
+        if (name_then_play && shown == PAGE_ROOM) play_on();
+        else say(C_LGREEN, "Your name is %s.", player);
+        break;
+    }
+    default: break;
+    }
+}
+
+// ---- Play ------------------------------------------------------------------------------------
+// Fire on a room: what can be known at once first, then the room in the
+// lobby again (WHY_PLAY), then play_checked()
+static void play_press(void) {
+    if (playing || fetching || started) return;
+    play_plan_t p;
+    const int why = play_plan(&room, &p);
+    if (why != PLAY_OK) {
+        say(C_LRED, "%s", play_words(why));
+        return;
+    }
+    if (!cvl_menu_starts(CVL_BLOCK)) {
+        say(C_LRED, "Starting a game from here needs cart firmware 1.26 or newer. Update the cart first.");
+        return;
+    }
+    if ((cvnet_adapter_features() & (CVNET_FEAT_FUJI | CVNET_FEAT_TNFS)) != (CVNET_FEAT_FUJI | CVNET_FEAT_TNFS)) {
+        say(C_LRED, "The Wi-Fi adapter needs Parrot Wi-Fi 0.2.1 or newer for FujiNet games. Online Updater, in Apps, "
+                    "updates it.");
+        return;
+    }
+    if (!card_ok) {
+        say(C_LRED, "Game Lobby can't use the card, so it can't get the game.");
+        return;
+    }
+    fetch(page.offset, WHY_PLAY);
+    if (fetching) {
+        play_asked = true;
+        say(C_CYAN, "Checking the room in the lobby...");
+    }
+}
+
+// the lobby's answer for the room's page: is the room still there, and open?
+static void play_checked(bool ok, const char *why) {
+    if (!play_asked || shown != PAGE_ROOM) return;  // (the room page was left meanwhile)
+    play_asked = false;
+    if (!ok) {
+        say(C_LRED, "Couldn't check the room in the lobby. %s", why ? why : "Try again later.");
+        return;
+    }
+    if (room_moved) {
+        say(C_LRED, "This room has left the lobby, or moved in the list. Go back to the list to find it.");
+        return;
+    }
+    play_plan_t p;
+    const int r = play_plan(&room, &p);         // (room is the lobby's newest now)
+    if (r != PLAY_OK) {
+        say(C_LRED, "%s", play_words(r));
+        return;
+    }
+    if (!player[0]) {
+        name_open(true);
+        return;
+    }
+    play_on();
+}
+
+static void play_on(void) {
+    msg[0] = 0;
+    go_begin(&room, &fs, sec);
+    playing = true;
+    say(C_CYAN, "%s", go_words());
+}
+
+static void play_step(void) {
+    if (!playing) return;
+    const int r = go_step();
+    if (r == GO_BUSY) {
+        say(C_CYAN, "%s", go_words());
+        return;
+    }
+    playing = false;
+    if (r == GO_STARTED) {
+        started = true;
+        say(C_WHITE, "%s", go_words());
+    } else {
+        say(C_LRED, "%s", go_words());
+    }
+}
+
 static unsigned page_before(void) { return page.offset > LOBBY_PAGE ? page.offset - LOBBY_PAGE : 0; }
 
 static void list_action(int a) {
+    if (a == A_NAME) {
+        name_open(false);
+        return;
+    }
     if (!have_page) {
         if (a == A_REFRESH) fetch(0, WHY_FIRST);
         return;
@@ -367,19 +579,19 @@ static void list_action(int a) {
 }
 
 static void room_action(int a) {
-    switch (a) {
-    case A_OK: {
-        const int r = play_start(&room);
-        say(r == PLAY_E_KIT ? C_WHITE : C_LRED, "%s", play_words(r));
-        break;
+    if (playing) {                              // while Play runs: fire 2 stops it
+        if (a == A_BACK) go_cancel();
+        return;
     }
+    switch (a) {
+    case A_OK: play_press(); break;
     case A_BACK:
         msg[0] = 0;
+        play_asked = false;
         shown = PAGE_LIST;
         break;
-    case A_REFRESH:
-        fetch(page.offset, WHY_REFRESH);
-        break;
+    case A_REFRESH: fetch(page.offset, WHY_REFRESH); break;
+    case A_NAME: name_open(false); break;
     default: break;
     }
 }
@@ -387,22 +599,27 @@ static void room_action(int a) {
 // ---- the step: 50 times a second --------------------------------------------------------------
 static void step(uint32_t now) {
     input_step(now);
-    const bool online = wifi_step(now);
-    if (!online) {
-        shown = PAGE_WIFI;
+    play_step();
+    if (started) {                              // on the way back to the menu: nothing else
         queued = 0;
         return;
     }
-    if (shown == PAGE_WIFI) {                   // online now: to the list, fetched again
+    const bool online = wifi_step(now);
+    if (!online) {
+        if (playing) go_cancel();
+        if (shown == PAGE_NAME) name_from = PAGE_WIFI;  // (the name page stays: it needs only the card)
+        else shown = PAGE_WIFI;
+    } else if (shown == PAGE_WIFI) {            // online now: to the list, fetched again
         shown = PAGE_LIST;
         fetch(have_page ? page.offset : 0, have_page ? WHY_REFRESH : WHY_FIRST);
     }
     for (int i = 0; i < queued; i++) {
         if (shown == PAGE_LIST) list_action(queue[i]);
         else if (shown == PAGE_ROOM) room_action(queue[i]);
+        else if (shown == PAGE_NAME) name_action(queue[i]);
     }
     queued = 0;
-    if (!fetching && (now - t_fetched >= REFRESH_US || !fetched_once))
+    if (online && !fetching && !playing && (now - t_fetched >= REFRESH_US || !fetched_once))
         fetch(have_page ? page.offset : 0, have_page ? WHY_REFRESH : WHY_FIRST);
 }
 
@@ -506,7 +723,7 @@ static void draw_list(canvas_t *c) {
     } else {
         text(c, 21, 0, COLS, "#: look again", C_GRAY, C_BLACK);
     }
-    text(c, 22, 0, COLS, "RESET: back to the menu", C_GRAY, C_BLACK);
+    text(c, 22, 0, COLS, "RESET: back to the menu   *: your name", C_GRAY, C_BLACK);
 }
 
 static void label(canvas_t *c, int row, const char *l, const char *v, uint8_t ink) {
@@ -536,11 +753,41 @@ static void draw_room(canvas_t *c) {
     const int row = 11 + url_rows(c, 11, 12, 28, r->server_url[0] ? r->server_url : "-", C_WHITE, 3);
     play_plan_t p;
     play_plan(r, &p);
-    label(c, row, "Game file", p.client_name[0] ? p.client_name : "-", C_WHITE);
+    label(c, row, "Game file", p.file[0] ? p.file : "-", C_WHITE);
     label(c, row + 1, "From", p.host[0] ? p.host : "-", C_WHITE);
-    if (room_moved) wrapped(c, 18, 0, COLS, "This room has moved or left the lobby.", C_LRED, 1);
-    if (msg[0]) wrapped(c, 19, 0, COLS, msg, msg_ink, 2);
-    text(c, 21, 0, COLS, "Fire: play   Fire 2: back to the list", C_GRAY, C_BLACK);
+    label(c, row + 2, "You", player[0] ? player : "No name yet", player[0] ? C_WHITE : C_GRAY);
+    // what Play is doing, or what just happened (4 rows)
+    if (msg[0]) wrapped(c, 17, 0, COLS, msg, msg_ink, 4);
+    else if (room_moved) wrapped(c, 17, 0, COLS, "This room has moved or left the lobby.", C_LRED, 1);
+    if (playing) text(c, 21, 0, COLS, "Fire 2: stop", C_GRAY, C_BLACK);
+    else if (!started) text(c, 21, 0, COLS, "Fire: play   Fire 2: back to the list", C_GRAY, C_BLACK);
+    text(c, 22, 0, COLS, started ? "" : playing ? "RESET: back to the menu" : "RESET: back to the menu   *: your name", C_GRAY,
+         C_BLACK);
+}
+
+// the name page: the name in big letters, 16 pixels a character from x 8,
+// the place being changed on blue
+#define NAME_X 64
+#define NAME_ROW 10
+static void draw_name(canvas_t *c) {
+    text(c, 5, 0, COLS, "Your name", C_WHITE, C_BLACK);
+    wrapped(c, 6, 0, COLS, "The other players see it in the games. 2 to 8 letters and numbers.", C_GRAY, 2);
+    for (int i = 0; i < PLAY_NAME_MAX; i++) {
+        const int x = NAME_X + 16 * i;
+        const bool here = i == name_edit.at;
+        canvas_fill(c, x, ROW(NAME_ROW), 16, 16, here ? C_DBLUE : C_BLACK);
+        canvas_fill(c, x + 2, ROW(NAME_ROW) + 17, 12, 2, here ? C_DBLUE : C_GRAY);
+        if (i < name_edit.len) {
+            const char ch[2] = {name_edit.s[i], 0};
+            canvas_text(c, x, ROW(NAME_ROW), ch, C_WHITE, 2);
+        }
+    }
+    if (name_msg[0]) wrapped(c, 13, 0, COLS, name_msg, name_ink, 2);
+    text(c, 16, 0, COLS, "Stick up and down: change the letter", C_GRAY, C_BLACK);
+    text(c, 17, 0, COLS, "Stick left and right: move", C_GRAY, C_BLACK);
+    text(c, 18, 0, COLS, "Keypad: a digit   *: rub out", C_GRAY, C_BLACK);
+    text(c, 19, 0, COLS, "Or type it on a USB keyboard.", C_GRAY, C_BLACK);
+    text(c, 21, 0, COLS, "Fire: save   Fire 2: back", C_GRAY, C_BLACK);
     text(c, 22, 0, COLS, "RESET: back to the menu", C_GRAY, C_BLACK);
 }
 
@@ -555,6 +802,7 @@ static void draw(canvas_t *c, bool all, void *ctx) {
     }
     status_row(c);
     if (shown == PAGE_LIST) draw_list(c);
+    else if (shown == PAGE_NAME) draw_name(c);
     else draw_room(c);
 }
 
@@ -569,6 +817,7 @@ int main(void) {
     cvs_init(&screen);
     cvin_init(&in);
     note("Game Lobby");
+    card_start();               // the card, for Play and the player's name
     cvusb_start();              // after the kernel's start: a host, for the hub's adapter, pads and keyboard
     t_start = time_us_32();
 

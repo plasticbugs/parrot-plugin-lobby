@@ -466,8 +466,199 @@ if wanted lobby-unplug; then
         lobby_like lobby-unplug unplugged back
     fi
 fi
-# Game Lobby's own parts (test/unit): the lobby's pages, Play's plan, and
-# the FujiNet app keys written to cards, which fsck checks after
+# ---- Play ----
+# A TNFS server on 127.0.0.1 (test/wifi/tnfsserv.py, read only) with the
+# rooms' clients (fake.py clients): tnfs_up NAME sets tnfs_dir and tnfs_url,
+# for the stand-in lobby's --tnfs
+tnfs_up() {
+    tname=${1:?}
+    tnfs_dir=${out:?}/$tname-tnfs
+    rm -rf "${out:?}/$tname-tnfs"
+    rm -f "${out:?}/$tname-tnfs-port"
+    python3 -I "$kit/test/lobby/fake.py" clients "$tnfs_dir"
+    python3 -I "$kit/test/wifi/tnfsserv.py" "$tnfs_dir" "$out/$tname-tnfs-port" &
+    tnfs_pid=$!
+    i=0; while [ ! -s "$out/$tname-tnfs-port" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+    tnfs_url=tnfs://127.0.0.1:$(cat "$out/$tname-tnfs-port")/
+}
+tnfs_down() { kill "$tnfs_pid" 2>/dev/null || true; wait "$tnfs_pid" 2>/dev/null || true; }
+# downs N MS: PC_SCRIPT words for N presses of the stick down from MS on, 200 ms each
+downs() { i=0; while [ $i -lt "$1" ]; do printf '%s:joy=down %s:joy= ' $(($2 + 200 * i)) $(($2 + 200 * i + 100)); i=$((i + 1)); done; }
+# the TNFS requests the adapter's model made for a client (STAT and fetch, a line each)
+tnfs_asks() { grep -c "tnfs 127.0.0.1:[0-9]* /$2\$" "$out/$1-model.log" || true; }
+# card_is NAME /PATH WANT: the file on the card is WANT's bytes (a file), or the text WANT
+card_is() {
+    if card_get "$1" "$2" "$out/got.bin"; then
+        if [ -f "$3" ]; then cmp -s "$out/got.bin" "$3" && { echo "  $2: as $(basename "$3") on the TNFS server"; return 0; }
+        elif [ "$(cat "$out/got.bin")" = "$3" ]; then echo "  $2: $3"; return 0; fi
+    fi
+    echo "  FAIL: $2 on the card isn't $3"; status=1; return 1
+}
+card_none() {
+    if card_get "$1" "$2" "$out/got.bin"; then echo "  FAIL: the card has $2"; status=1; else echo "  the card has no $2"; fi
+}
+bots=$(downs 2 1500)        # PRACTICE WITH BOTS, Tank Duel's open room
+started_ok() { echo "cvk_menu_start\(\"/FujiNet/ColecoVision/$1\"\): the console goes back to the menu"; }
+
+# Play on a fresh card: the room checked in the lobby again, no name yet so
+# the name page (PARROTTEST typed on a keyboard: a name is 8 at most, so
+# PARROTTE), then the client fetched, the app keys written and the menu
+# asked to start it. Then the same room again (STAT only: the card's copy is
+# the server's), a new client on the server (fetched again), and the server
+# out of reach (the card's copy used)
+if wanted lobby-play; then
+    card "MS-DOS FAT32:MBRSPUD:play" >/dev/null || status=1
+    tnfs_up lobby-play
+    if lobby_up lobby-play "$lobby_rooms" --tnfs "$tnfs_url" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-play.cdr PC_END=9000 \
+            PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2700:snap=playroom 2800:joy=fire 2900:joy= 3800:snap=askname 3900:type=parrottest 5000:snap=named 5100:keydown=28 5150:keyup=28" \
+            run lobby-play "$kit/src" "$(started_ok tankduel.col)" \
+            'back to the menu, which starts "/FujiNet/ColecoVision/tankduel.col" \(if it can.t, its bottom line "Couldn.t start Tank Duel"\)'
+        lobby_down
+        lobby_asked lobby-play 0
+        [ "$(grep -c 'GET /view' "$out/lobby-play-lobby.log")" -ge 2 ] && echo "  Play asked the lobby about the room again" ||
+            { echo "  FAIL: Play didn't check the room in the lobby"; status=1; }
+        n=$(tnfs_asks lobby-play tankduel/coleco/tankduel.col)
+        [ "$n" = 2 ] && echo "  TNFS: STAT, then the fetch" || { echo "  FAIL: $n TNFS requests for tankduel.col, not 2"; status=1; }
+        lobby_like lobby-play playroom askname named
+    fi
+    card_fsck play "MS-DOS FAT32"
+    card_is play /FujiNet/ColecoVision/tankduel.col "$tnfs_dir/tankduel/coleco/tankduel.col"
+    card_is play /FujiNet/Settings/00010100.key PARROTTE
+    card_is play /FujiNet/Settings/00010107.key "tcp://games.test:9100/?table=bots"
+    card_none play /FujiNet/ColecoVision/tankduel.new
+    if card_get play /PLUGINS/LOBBY.SAV "$out/got.bin" && [ "$(wc -c < "$out/got.bin" | tr -d ' ')" = 1024 ] &&
+        head -c 8 "$out/got.bin" | grep -q GLOBBY01 && grep -q tankduel.col "$out/got.bin"; then
+        echo "  /PLUGINS/LOBBY.SAV: 1024 bytes, with tankduel.col"
+    else echo "  FAIL: /PLUGINS/LOBBY.SAV isn't Game Lobby's save with tankduel.col"; status=1; fi
+
+    # again: the name is on the card, the client too
+    if lobby_up lobby-play-again "$lobby_rooms" --tnfs "$tnfs_url" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-play.cdr PC_END=6000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2700:snap=again 2800:joy=fire 2900:joy=" \
+            run lobby-play-again "$kit/src" "$(started_ok tankduel.col)"
+        lobby_down
+        n=$(tnfs_asks lobby-play-again tankduel/coleco/tankduel.col)
+        [ "$n" = 1 ] && echo "  TNFS: STAT only (the card's copy is the server's)" || { echo "  FAIL: $n TNFS requests, not 1 (a STAT)"; status=1; }
+        lobby_like lobby-play-again again
+    fi
+    # a new client on the server (another size): fetched again
+    python3 -I -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()) + bytes(range(256)) * 32; open(sys.argv[1], "wb").write(d)' \
+        "$tnfs_dir/tankduel/coleco/tankduel.col"
+    if lobby_up lobby-play-newer "$lobby_rooms" --tnfs "$tnfs_url" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-play.cdr PC_END=6000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy=" \
+            run lobby-play-newer "$kit/src" "$(started_ok tankduel.col)"
+        lobby_down
+        n=$(tnfs_asks lobby-play-newer tankduel/coleco/tankduel.col)
+        [ "$n" = 2 ] && echo "  TNFS: STAT, then the fetch (the server's is new)" || { echo "  FAIL: $n TNFS requests, not 2"; status=1; }
+    fi
+    tnfs_down
+    card_fsck play "MS-DOS FAT32"
+    card_is play /FujiNet/ColecoVision/tankduel.col "$tnfs_dir/tankduel/coleco/tankduel.col"
+    # the server out of reach (the clients' own tnfs://apps.test/, which the
+    # model won't reach): the card's copy
+    if lobby_up lobby-play-copy "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-play.cdr PC_END=6000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy=" \
+            run lobby-play-copy "$kit/src" "$(started_ok tankduel.col)"
+        lobby_down
+        grep -q 'udp apps.test:16384: not allowed' "$out/lobby-play-copy-model.log" &&
+            echo "  apps.test wasn't reached, and the card's copy started" ||
+            { echo "  FAIL: the model wasn't asked for apps.test"; status=1; }
+    fi
+    card_fsck play "MS-DOS FAT32"
+    card_is play /FujiNet/Settings/00010107.key "tcp://games.test:9100/?table=bots"
+    rm -f "${out:?}/card-play.cdr"
+fi
+
+# What a person can hit, each in plain words on the room page: no copy on
+# the card and the server out of reach, a client too small to be a FujiNet
+# game, one with no FUJI mark, one the server doesn't have, the room gone
+# from the lobby, an adapter older than Parrot Wi-Fi 0.2.1, a menu older
+# than firmware 1.26, a full card
+if wanted lobby-play-fail; then
+    printf PARROTTE > "$out/name.key"
+    card "MS-DOS FAT32:MBRSPUD:fail" "$out/name.key=/FujiNet/Settings/00010100.key" >/dev/null || status=1
+    if lobby_up lobby-nocopy "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-fail.cdr PC_END=5000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy= 4800:snap=nocopy" \
+            run lobby-nocopy "$kit/src" '!cvk_menu_start'
+        lobby_down
+        lobby_like lobby-nocopy nocopy
+    fi
+    tnfs_up lobby-play-fail
+    # Space Trader's Long Haul (16K), Word Grid's The Library (no FUJI), Maze Chase's MAZE 2 (not on the server)
+    for t in "notfuji:$(downs 9 1500)3700" "nofuji:$(downs 11 1500)4100" "nofile:1500:joy=right 1600:joy= 2600:joy=down 2700:joy= 2800"; do
+        tn=${t%%:*}; rest=${t#*:}; at=${rest##* }; keys=${rest% *}
+        if lobby_up "lobby-$tn" "$lobby_rooms" --tnfs "$tnfs_url" -- --creds "$out/lobby.creds"; then
+            PC_REALTIME=1 PC_CARD=$out/card-fail.cdr PC_END=$((at + 2500)) \
+                PC_SCRIPT="$keys $at:joy=fire $((at + 100)):joy= $((at + 600)):joy=fire $((at + 700)):joy= $((at + 2300)):snap=$tn" \
+                run "lobby-$tn" "$kit/src" '!cvk_menu_start'
+            lobby_down
+            lobby_like "lobby-$tn" "$tn"
+        fi
+    done
+    tnfs_down
+    card_none fail /FujiNet/ColecoVision/wordgrid.rom
+    card_none fail /FujiNet/ColecoVision/wordgrid.new
+    card_none fail /FujiNet/ColecoVision/trader.col
+    if lobby_up lobby-gone "$lobby_rooms" --gone "table=bots@1" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-fail.cdr PC_END=4500 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy= 4300:snap=gone" \
+            run lobby-gone "$kit/src" '!cvk_menu_start'
+        lobby_down
+        lobby_like lobby-gone gone
+    fi
+    if lobby_up lobby-oldwifi "$lobby_rooms" -- --creds "$out/lobby.creds" --protocol1; then
+        PC_REALTIME=1 PC_CARD=$out/card-fail.cdr PC_END=4000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy= 3800:snap=oldwifi" \
+            run lobby-oldwifi "$kit/src" '!cvk_menu_start'
+        lobby_down
+        lobby_like lobby-oldwifi oldwifi
+    fi
+    if lobby_up lobby-oldmenu "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_NO_LAUNCH=1 PC_REALTIME=1 PC_CARD=$out/card-fail.cdr PC_END=4000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy= 3800:snap=oldmenu" \
+            run lobby-oldmenu "$kit/src" '!cvk_menu_start'
+        lobby_down
+        lobby_like lobby-oldmenu oldmenu
+    fi
+    card_fsck fail "MS-DOS FAT32"
+    rm -f "${out:?}/card-fail.cdr"
+    # a full card (FAT16, filled up through macOS): the game doesn't fit
+    if [ $have_hdiutil = 1 ]; then
+        card "MS-DOS FAT16:MBRSPUD:full" "$out/name.key=/FujiNet/Settings/00010100.key" /FujiNet/ColecoVision >/dev/null || status=1
+        mnt=$out/mnt-full; mkdir -p "$mnt"
+        hdiutil attach -quiet -nobrowse -mountpoint "$mnt" "$out/card-full.cdr"
+        dd if=/dev/zero of="$mnt/filler.bin" bs=4096 2>/dev/null || true
+        sync; detach "$mnt"
+        tnfs_up lobby-full
+        if lobby_up lobby-full "$lobby_rooms" --tnfs "$tnfs_url" -- --creds "$out/lobby.creds"; then
+            PC_REALTIME=1 PC_CARD=$out/card-full.cdr PC_END=5000 PC_SCRIPT="${bots}2100:joy=fire 2200:joy= 2800:joy=fire 2900:joy= 4800:snap=full" \
+                run lobby-full "$kit/src" '!cvk_menu_start'
+            lobby_down
+            lobby_like lobby-full full
+        fi
+        tnfs_down
+        card_fsck full "MS-DOS FAT16"
+        card_none full /FujiNet/ColecoVision/tankduel.new
+        rm -f "${out:?}/card-full.cdr"
+    else echo "lobby-full"; echo "  (skipped on this computer: filling a card needs a Mac's hdiutil)"; fi
+fi
+
+# The name page from the console's controller: * from the list, the stick
+# for letters, the keypad for a digit, * to rub one out, then fire saves it
+# as the lobby's app key 0, where the games read it
+if wanted lobby-name; then
+    card "MS-DOS FAT32:MBRSPUD:name" >/dev/null || status=1
+    if lobby_up lobby-name "$lobby_rooms" -- --creds "$out/lobby.creds"; then
+        PC_REALTIME=1 PC_CARD=$out/card-name.cdr PC_END=5000 \
+            PC_SCRIPT="1500:key=* 1600:key= 1800:joy=up 1900:joy= 2000:joy=up 2100:joy= 2200:joy=right 2300:joy= 2400:joy=down 2500:joy= 2600:key=5 2700:key= 2800:key=7 2900:key= 3000:joy=left 3100:joy= 3200:key=* 3300:key= 3500:snap=namepad 3600:joy=fire 3700:joy= 4500:snap=namesaved" \
+            run lobby-name "$kit/src" 'note "Game Lobby: 12\+ rooms"'
+        lobby_down
+        lobby_like lobby-name namepad namesaved
+    fi
+    card_fsck name "MS-DOS FAT32"
+    card_is name /FujiNet/Settings/00010100.key B59
+    rm -f "${out:?}/card-name.cdr"
+fi
+# Game Lobby's own parts (test/unit): the lobby's pages, Play's plan and
+# the name, and the app keys, LOBBY.SAV and clients written to cards, which
+# fsck checks after
 if wanted lobby-unit; then
     echo "lobby-unit"
     "$kit/test/unit/run.sh" "$out/lobby-unit" || { echo "  FAIL: test/unit"; status=1; }

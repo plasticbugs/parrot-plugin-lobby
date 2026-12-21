@@ -1,8 +1,8 @@
-The first version of Game Lobby. It shows the FujiNet game lobby's ColecoVision rooms on the TV, through a Parrot Wi-Fi adapter on a powered USB hub.
+Game Lobby can now start games. Pick an open room and press fire: it gets the game onto the card and the cart's menu starts it.
 
-- Each game's rooms, with the players in each, the most it takes, and whether it is open
-- A room's page, with its server, region and game file
-- Pages of 12 rooms, and a new look every minute or when you press #
-- The console's controller, a USB pad or a USB keyboard
+- Play gets the room's game from its server into `/FujiNet/ColecoVision`, and keeps it up to date. When the server can't be reached, the copy on the card starts.
+- It writes the room for the game in `/FujiNet/Settings`, where FujiNet games look for it.
+- Your name, which the games show to the other players. Press \* to set it, on the controller or a USB keyboard.
+- Plain words when Play can't go ahead: the room is full or gone, the card is full, the game isn't a FujiNet game, or the adapter or the cart needs an update.
 
-Starting a game from the lobby comes in a later version.
+To play it needs Parrot Wi-Fi 0.2.1 or newer on the adapter, and cart firmware 1.26 or newer.
