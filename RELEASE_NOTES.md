@@ -1,8 +1,10 @@
-Game Lobby can now start games. Pick an open room and press fire: it gets the game onto the card and the cart's menu starts it.
+The first release. Game Lobby shows who is playing ColecoVision games online on FujiNet's game lobby, and lets you join them. You start it from Apps on the menu's Home page.
 
-- Play gets the room's game from its server into `/FujiNet/ColecoVision`, and keeps it up to date. When the server can't be reached, the copy on the card starts.
-- It writes the room for the game in `/FujiNet/Settings`, where FujiNet games look for it.
-- Your name, which the games show to the other players. Press \* to set it, on the controller or a USB keyboard.
-- Plain words when Play can't go ahead: the room is full or gone, the card is full, the game isn't a FujiNet game, or the adapter or the cart needs an update.
+- Pick an open room and press fire. Game Lobby gets the game onto your card, and the cart's menu starts it.
+- Press \* to set the name the other players see.
+- It needs a Raspberry Pi Pico 2 W on a powered USB hub, set up as the cart's Wi-Fi adapter with the Online Updater plugin.
+- To play, the cart needs firmware 1.27 or newer.
 
-To play it needs Parrot Wi-Fi 0.2.1 or newer on the adapter, and cart firmware 1.26 or newer.
+Game Lobby isn't made by the FujiNet project. The README and THIRD-PARTY.md have the full credits.
+
+Source: https://github.com/plasticbugs/parrot-plugin-lobby/tree/v0.2.1
