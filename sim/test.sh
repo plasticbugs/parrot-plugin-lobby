@@ -162,7 +162,7 @@ lobby_net() {
     lextra=
     while [ $# -gt 0 ] && [ "$1" != -- ]; do lextra="$lextra $1"; shift; done
     [ $# -gt 0 ] && shift
-    if [ $windows = 1 ]; then echo "$lname"; echo "  (skipped on Windows: the Wi-Fi adapter's model needs a Unix socket)"; return 0; fi
+    if [ $windows = 1 ]; then echo "$lname"; echo "  (skipped on Windows: the Wi-Fi adapter's model needs a Unix socket)"; skip=1; return 0; fi
     model=$("$kit/test/wifi/build.sh" "$out/wifi-model/parrotwifi-model" 2>/dev/null) || { echo "$lname"; fail "test/wifi/build.sh didn't build the adapter's model"; return 0; }
     "$py" -I "$kit/test/lobby/fake.py" creds "$out/lobby.creds" ParrotNet parrot123
     rm -f "$out/lobby.sock" "$out/$lname-port" "$out/$lname-lobby.log" "$out/$lname-model.log"

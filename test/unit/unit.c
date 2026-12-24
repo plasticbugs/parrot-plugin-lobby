@@ -8,6 +8,9 @@
 // test/unit/run.sh builds and runs it:
 //
 //   unit IMAGE      IMAGE: an empty FAT card image (tools/mkcard.sh)
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE             // pread, pwrite, with Linux's C library
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>

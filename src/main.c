@@ -19,6 +19,9 @@
 //
 // The loop never waits: the adapter's answers come in cvnet_poll(), the
 // controller's in cvk_report(), the keyboard's in cvusb_key().
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE             // strnlen, with Linux's C library
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>

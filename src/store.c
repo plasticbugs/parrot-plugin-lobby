@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Parrot Cart
 //
 // store.c -- the clients on the card, and Game Lobby's save (store.h).
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE             // strnlen, with Linux's C library
+#endif
 #include "store.h"
 
 #include <stdio.h>
