@@ -7,4 +7,4 @@ The first release. Game Lobby shows who is playing ColecoVision games online on 
 
 Game Lobby isn't made by the FujiNet project. The README and THIRD-PARTY.md have the full credits.
 
-Source: https://github.com/plasticbugs/parrot-plugin-lobby/tree/v0.2.1
+Source: https://github.com/plasticbugs/parrot-plugin-lobby/tree/v0.2.2
